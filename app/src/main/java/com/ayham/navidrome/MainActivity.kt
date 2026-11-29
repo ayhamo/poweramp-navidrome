@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -177,6 +178,7 @@ private fun MainScreen(vm: MainViewModel, act: MainActivity.Actions) {
             if (st.removed.isNotEmpty()) item { RemovedCard(st.removed) }
         }
         item { HowToCard() }
+        item { CreditLine() }
         item { Spacer(Modifier.height(24.dp)) }
     }
 }
@@ -349,6 +351,22 @@ private fun RemovedCard(removed: List<SongRow>) {
         if (removed.size > 50) Text("…and ${removed.size - 50} more", style = MaterialTheme.typography.bodySmall)
     }
 }
+
+@Composable
+private fun CreditLine() {
+    val uri = LocalUriHandler.current
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Made by ayhamo", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "github.com/ayhamo/poweramp-navidrome",
+            Modifier.clickable { runCatching { uri.openUri(REPO_URL) } }.padding(vertical = 6.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+private const val REPO_URL = "https://github.com/ayhamo/poweramp-navidrome"
 
 @Composable
 private fun HowToCard() {

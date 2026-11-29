@@ -6,6 +6,10 @@
 
 - **Navidrome could be missing from Poweramp's Music Folders.** The app only listed its Navidrome folder after you logged in, but Android remembers which folders an app offers from the moment it is installed, and the app never told it about the change. The folder is now always listed (empty until you log in), and Android is told whenever you log in, log out or sync. If Navidrome still isn't listed in Music Folders, tap **+** there, open the picker's menu (☰) and choose **Navidrome**.
 
+### Changed
+
+- The main screen ends with a "Made by ayhamo" line and a link to this repository.
+
 ## v0.2.0
 
 A bug-fix and safety release after an audit of v0.1.0. Updating is recommended for everyone, especially if your phone is set to Arabic, Persian or another language with its own digits, or if you use a self-signed certificate.
