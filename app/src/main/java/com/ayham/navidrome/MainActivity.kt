@@ -356,7 +356,8 @@ private fun HowToCard() {
         Text("How to use it in Poweramp", style = MaterialTheme.typography.headlineSmall)
         val steps = listOf(
             "Connect and sync here, and wait until it finishes.",
-            "Tap \"Add to Poweramp Music Folders\" and tick \"Navidrome\".",
+            "Tap \"Add to Poweramp Music Folders\" and tick \"Navidrome\". If it isn't listed, tap + there, " +
+                "open the picker's menu (☰) and choose Navidrome, then tap \"Use this folder\".",
             "Poweramp scans it: songs appear under Navidrome in Folders, and in Albums and Artists.",
             "After changes on the server, sync here: Poweramp rescans by itself once this screen is open.",
         )

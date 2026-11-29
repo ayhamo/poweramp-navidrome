@@ -35,12 +35,15 @@ class NavidromeProvider : DocumentsProvider() {
     // ---------------------------------------------------------------- roots
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
+        // The root is listed even before login. Android's picker caches a provider's roots (it reads them
+        // when the app is installed), so a root that appeared only after login could stay missing from
+        // Poweramp's Music Folders. Before the first sync the folder is simply empty.
         val c = MatrixCursor(projection ?: ROOT_PROJECTION)
-        if (!s.settings.isConfigured) return c
+        val st = s.settings
         c.newRow().apply {
             add(Root.COLUMN_ROOT_ID, "navidrome")
             add(Root.COLUMN_TITLE, context!!.getString(R.string.root_title))
-            add(Root.COLUMN_SUMMARY, s.settings.serverVersion.ifBlank { s.settings.serverUrl })
+            add(Root.COLUMN_SUMMARY, if (st.isConfigured) st.serverVersion.ifBlank { st.serverUrl } else "Not logged in")
             add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_IS_CHILD)
             add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
             add(Root.COLUMN_DOCUMENT_ID, ROOT_DOC)

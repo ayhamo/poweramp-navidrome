@@ -29,7 +29,7 @@ Your password is not stored. The app keeps the Subsonic token (an MD5 of passwor
 
 1. Download the APK from the [latest release](../../releases/latest) and install it. Android 8 or newer, Poweramp v3 (tested with build 1031).
 2. Open **Navidrome for Poweramp**, enter your server address, user and password, and wait for the first sync. Logging in to a different server or user clears the old library and cache from the phone; logging in again to the same account (e.g. after a password change) keeps everything.
-3. Tap **Add to Poweramp Music Folders** and tick **Navidrome**. Poweramp scans it in a few seconds without downloading anything.
+3. Tap **Add to Poweramp Music Folders** and tick **Navidrome**. If it isn't in the list, tap **+** in that screen, open the picker's menu (☰), choose **Navidrome** and tap **Use this folder**. Poweramp scans it in a few seconds without downloading anything.
 4. Play. After changes on the server, open the app and tap **Sync library**; Poweramp rescans by itself.
 
 Turn off battery optimisation for the app (there's a button) so downloads and scrobbles aren't cut off in the background.

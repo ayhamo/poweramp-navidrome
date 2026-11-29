@@ -121,11 +121,12 @@ class SyncManager(private val s: Services) {
         }
     }
 
-    /** Tells Poweramp (and the Android file picker) that our folders changed. */
+    /** Tells Poweramp (and the Android file picker) that our folders and root changed. */
     fun notifyChanged() {
-        s.ctx.contentResolver.notifyChange(
-            DocumentsContract.buildChildDocumentsUri(s.authority, NavidromeProvider.ROOT_DOC), null,
-        )
+        val r = s.ctx.contentResolver
+        r.notifyChange(DocumentsContract.buildChildDocumentsUri(s.authority, NavidromeProvider.ROOT_DOC), null)
+        // The picker caches roots and re-reads them only on this notification (the summary shows the server).
+        r.notifyChange(DocumentsContract.buildRootsUri(s.authority), null)
         s.changed()
     }
 }

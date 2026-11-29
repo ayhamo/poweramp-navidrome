@@ -117,6 +117,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         st.trustAllCerts = trustAll
                         st.certPin = pin
                         st.serverVersion = info.label
+                        s.sync.notifyChanged()
                         return@runCatching
                     }
                     val e = error ?: java.io.IOException("No address to try")
@@ -177,6 +178,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() {
         s.settings.logout()
+        s.sync.notifyChanged()
         refresh()
     }
 
