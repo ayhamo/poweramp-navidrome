@@ -258,8 +258,8 @@ private fun QualityCard(st: UiState, vm: MainViewModel) {
     InfoCard {
         Text("Streaming quality", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "For songs not on the phone yet. Lower quality is a temporary Opus copy and is never kept: " +
-                "the cache always holds the original files.",
+            "For songs not on the phone yet. Lower quality uses an Opus copy; enable caching under " +
+                "Offline and cache to keep those files. With Lower always and caching enabled, pinned albums download Opus instead of an additional original.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -287,6 +287,15 @@ private fun OfflineCard(st: UiState, vm: MainViewModel, act: MainActivity.Action
     InfoCard {
         Text("Offline and cache", style = MaterialTheme.typography.headlineSmall)
         Text("${st.counts.cachedSongs} songs on the phone · ${formatBytes(st.counts.cachedBytes)}", style = MaterialTheme.typography.bodyLarge)
+        if (st.lowerCachedFiles > 0) {
+            Text(
+                "${st.lowerCachedFiles} lower-quality files cached · ${formatBytes(st.lowerCachedBytes)}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (st.streamQuality != StreamQuality.ORIGINAL) {
+            SwitchRow("Cache lower quality files", st.cacheLowerQualityFiles) { vm.setCacheLowerQualityFiles(it) }
+        }
         Text("Download ahead while playing (keeps crossfade smooth)", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

@@ -9,12 +9,12 @@ It uses Poweramp's official [Track Provider API](https://github.com/maxmpz/power
 - **Full quality.** Songs stream as the original files (FLAC, Opus, MP3, AAC…), byte-identical to the server. Hi-res FLAC included.
 - **Crossfade and gapless.** Poweramp plays these songs like local files, and the next song is downloaded ahead so transitions stay smooth.
 - **Cache that keeps.** A song you've played stays on the phone until you clear it, even if it's later deleted from the server. An optional size limit removes the least recently played songs.
-- **Offline albums.** Pick albums (or the whole library) to keep on the phone. Optionally only over Wi-Fi.
+- **Offline albums.** Pick albums (or the whole library) to keep on the phone. Optionally only over Wi-Fi. With **Lower always** and **Cache lower quality files** enabled, pinned songs download as persistent Opus copies instead of also downloading an original; originals already on the phone are kept.
 - **Playlists and radio.** Your Navidrome playlists and internet radio stations appear in Poweramp's Playlists and Streams.
 - **Tags, covers, lyrics.** Metadata comes from the server, so Poweramp never has to read the files. Synced lyrics (LRC) show in Poweramp's lyrics view.
 - **Scrobbling.** Plays are sent to Navidrome, which shows "now playing" and forwards to Last.fm or ListenBrainz if you linked them. Offline plays are sent later.
 - **Likes and ratings.** Like in Poweramp = ❤ and 5 stars in Navidrome; 2–4 stars = that many stars; unlike = 1 star; no rating clears both.
-- **Lower quality on mobile data (optional).** Opus at 96, 128 or 192 kbps, on mobile data only or always. These copies are temporary and never replace the originals in the cache.
+- **Lower quality (optional).** Opus at 96, 128 or 192 kbps, on mobile data only or always. Lower-quality copies can be cached separately and never replace originals already on the phone.
 - **Kept apart from local music.** Navidrome songs live in their own "Navidrome" folder in Poweramp. An optional suffix on album names keeps them from merging with local albums of the same name.
 
 ## What it does to your server
