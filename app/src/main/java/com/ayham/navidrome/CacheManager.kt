@@ -95,6 +95,22 @@ class CacheManager(private val s: Services) {
         return files.size to files.sumOf { it.length() }
     }
 
+    private fun removeLowerQualityCopies(songId: String) {
+        val prefix = "${safeName(songId)}_"
+        for (directory in listOf(lowDir, cachedLowDir)) {
+            directory.listFiles { file ->
+                file.isFile && file.name.startsWith(prefix) && file.name.endsWith(".opus") &&
+                    file.name.removePrefix(prefix).removeSuffix(".opus").toIntOrNull() != null
+            }?.forEach(::deleteLowerQualityFile)
+        }
+    }
+
+    private fun deleteLowerQualityFile(file: File) {
+        if (!file.delete() && file.exists()) {
+            Log.w(TAG, "could not remove lower quality copy ${file.name}")
+        }
+    }
+
     /**
      * Navidrome's Opus copy has no known size and can't be range-requested, so it is downloaded whole
      * (a few MB, seconds on mobile data) and then handed over as a real, seekable file.
@@ -116,7 +132,9 @@ class CacheManager(private val s: Services) {
                         tmp.outputStream().use { out -> resp.body!!.byteStream().copyTo(out, 64 * 1024) }
                     }
                     if (!tmp.renameTo(file)) throw IOException("rename failed")
-                    if (file.parentFile == cachedLowDir) {
+                    if (isComplete(song.id)) {
+                        deleteLowerQualityFile(file)
+                    } else if (file.parentFile == cachedLowDir) {
                         file.setLastModified(System.currentTimeMillis())
                         enforceLimit(protectedLowFile = file.takeIf { urgent })
                         s.changed()
@@ -140,9 +158,15 @@ class CacheManager(private val s: Services) {
             job.get(LOW_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
             null
-        } ?: throw FileNotFoundException("Lower quality copy failed for ${song.id}")
-        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        if (file.parentFile == cachedLowDir) enforceLimit()
+        }
+        val original = completeOriginalFile(song.id)
+        if (original != null) {
+            file?.let(::deleteLowerQualityFile)
+            return ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        val lowerQualityFile = file ?: throw FileNotFoundException("Lower quality copy failed for ${song.id}")
+        val descriptor = ParcelFileDescriptor.open(lowerQualityFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        if (lowerQualityFile.parentFile == cachedLowDir) enforceLimit()
         return descriptor
     }
 
@@ -169,8 +193,13 @@ class CacheManager(private val s: Services) {
     }
 
     private fun isComplete(songId: String): Boolean {
-        val e = s.db.cacheEntry(songId) ?: return false
-        return e.complete && !e.stale && File(e.file).isFile
+        return completeOriginalFile(songId) != null
+    }
+
+    private fun completeOriginalFile(songId: String): File? {
+        val e = s.db.cacheEntry(songId) ?: return null
+        if (!e.complete || e.stale) return null
+        return File(e.file).takeIf { it.isFile }
     }
 
     // ---------------------------------------------------------------- downloads
@@ -296,6 +325,7 @@ class CacheManager(private val s: Services) {
             val old = s.db.cacheEntry(song.id)?.file?.takeIf { it.isNotEmpty() && it != target.path }
             if (!part.renameTo(target)) throw IOException("rename failed for $target")
             s.db.markComplete(song.id, target.path, total)
+            removeLowerQualityCopies(song.id)
             // A replace that changed the format (mp3 -> flac) leaves the old file under another name.
             if (old != null) File(old).delete()
             synchronized(lock) {
