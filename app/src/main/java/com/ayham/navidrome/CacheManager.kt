@@ -45,8 +45,10 @@ class CacheManager(private val s: Services) {
 
     fun finalFile(song: Song) = File(dir, safeName(song.id) + "." + song.suffix.ifBlank { "audio" })
 
-    /** Temporary lower-quality copies; never counted as cached, the newest [LOW_KEEP] are kept. */
+    /** Temporary lower-quality copies; only the newest [LOW_KEEP] are kept. */
     private val lowDir = File(s.ctx.cacheDir, "lowq").apply { mkdirs() }
+    /** Persistent lower-quality copies, kept separate from original/offline song entries. */
+    private val cachedLowDir = File(s.ctx.filesDir, "lowq").apply { mkdirs() }
     private val lowActive = ConcurrentHashMap<String, Future<File?>>()
 
     fun isMetered(): Boolean = s.ctx.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
@@ -82,32 +84,52 @@ class CacheManager(private val s: Services) {
 
     // ---------------------------------------------------------------- lower quality
 
-    private fun lowFile(song: Song) = File(lowDir, safeName(song.id) + "_" + s.settings.lowerBitrate + ".opus")
+    private fun lowFile(song: Song, persistent: Boolean = false): File {
+        val name = safeName(song.id) + "_" + s.settings.lowerBitrate + ".opus"
+        val cached = File(cachedLowDir, name)
+        return if (persistent || s.settings.cacheLowerQualityFiles || cached.isFile) cached else File(lowDir, name)
+    }
+
+    fun cachedLowerStats(): Pair<Int, Long> {
+        val files = cachedLowDir.listFiles { f -> f.name.endsWith(".opus") && f.isFile } ?: return 0 to 0L
+        return files.size to files.sumOf { it.length() }
+    }
 
     /**
      * Navidrome's Opus copy has no known size and can't be range-requested, so it is downloaded whole
      * (a few MB, seconds on mobile data) and then handed over as a real, seekable file.
      */
-    private fun startLow(song: Song, urgent: Boolean): Future<File?> {
-        val file = lowFile(song)
-        if (file.isFile && file.length() > 0) return java.util.concurrent.CompletableFuture.completedFuture(file)
-        return lowActive.computeIfAbsent(song.id) {
+    private fun startLow(song: Song, urgent: Boolean, persistent: Boolean = false): Future<File?> {
+        val file = lowFile(song, persistent)
+        if (file.isFile && file.length() > 0) {
+            file.setLastModified(System.currentTimeMillis())
+            return java.util.concurrent.CompletableFuture.completedFuture(file)
+        }
+        val key = file.absolutePath
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        return lowActive.computeIfAbsent(key) {
             (if (urgent) this.urgent else background).submit<File?> {
                 try {
                     val client = s.client() ?: throw IOException("Not connected")
-                    val tmp = File(lowDir, file.name + ".tmp")
                     client.streamTranscoded(song.id, s.settings.lowerBitrate).use { resp ->
                         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
                         tmp.outputStream().use { out -> resp.body!!.byteStream().copyTo(out, 64 * 1024) }
                     }
                     if (!tmp.renameTo(file)) throw IOException("rename failed")
-                    pruneLow()
+                    if (file.parentFile == cachedLowDir) {
+                        file.setLastModified(System.currentTimeMillis())
+                        enforceLimit(protectedLowFile = file.takeIf { urgent })
+                        s.changed()
+                    } else {
+                        pruneLow()
+                    }
                     file
                 } catch (e: Exception) {
+                    tmp.delete()
                     Log.w(TAG, "lower quality ${song.id} failed: $e")
                     null
                 } finally {
-                    lowActive.remove(song.id)
+                    lowActive.remove(key)
                 }
             }
         }
@@ -119,7 +141,9 @@ class CacheManager(private val s: Services) {
         } catch (e: Exception) {
             null
         } ?: throw FileNotFoundException("Lower quality copy failed for ${song.id}")
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        if (file.parentFile == cachedLowDir) enforceLimit()
+        return descriptor
     }
 
     private fun pruneLow() {
@@ -169,6 +193,13 @@ class CacheManager(private val s: Services) {
         val dl = start(row.song, replace = stale, urgent = false)
         dl.awaitDone()
         return !dl.failed
+    }
+
+    /** Keeps the lower-quality copy of an offline song, independent of the general cache setting. */
+    fun downloadLowerNow(songId: String): Boolean {
+        val row = s.db.song(songId) ?: return false
+        if (row.removed) return false
+        return startLow(row.song, urgent = false, persistent = true).get() != null
     }
 
     inner class Download(val song: Song, private val replace: Boolean) : Runnable {
@@ -410,13 +441,22 @@ class CacheManager(private val s: Services) {
 
     // ---------------------------------------------------------------- housekeeping
 
-    /** Only when the user set a limit: drop the least recently played songs that are not kept offline. */
-    fun enforceLimit() {
+    /** Only when the user set a limit: drop lower-quality copies first, then least-recently played originals. */
+    fun enforceLimit(protectedLowFile: File? = null) {
         val limit = s.settings.cacheLimitMb * 1024 * 1024
         if (limit <= 0) return
         val entries = s.db.allCacheEntries().filter { it.complete }
-        var used = entries.sumOf { it.bytes }
+        val lowFiles = cachedLowDir.listFiles { f -> f.name.endsWith(".opus") && f.isFile }
+            ?.sortedBy { it.lastModified() } ?: emptyList()
+        var used = entries.sumOf { it.bytes } + lowFiles.sumOf { it.length() }
         if (used <= limit) return
+        val pinnedLowFiles = pinnedLowPaths()
+        for (file in lowFiles) {
+            if (used <= limit) break
+            if (file == protectedLowFile || file.absolutePath in pinnedLowFiles) continue
+            val bytes = file.length()
+            if (file.delete()) used -= bytes
+        }
         for (e in entries.filter { !it.pinned && !active.containsKey(it.songId) }.sortedBy { it.lastPlayed }) {
             if (used <= limit) break
             File(e.file).delete()
@@ -429,6 +469,15 @@ class CacheManager(private val s: Services) {
     /** Deletes cached files. With [keepOffline], songs kept offline stay. Returns bytes freed. */
     fun clear(keepOffline: Boolean): Long {
         var freed = 0L
+        val pinnedLowFiles = if (keepOffline) pinnedLowPaths() else emptySet()
+        for (file in cachedLowDir.listFiles { f -> f.name.endsWith(".opus") && f.isFile } ?: emptyArray()) {
+            if (file.absolutePath in pinnedLowFiles) continue
+            freed += file.length()
+            file.delete()
+        }
+        for (file in lowDir.listFiles { f -> f.name.endsWith(".opus") && f.isFile } ?: emptyArray()) {
+            file.delete()
+        }
         for (e in s.db.allCacheEntries()) {
             if (active.containsKey(e.songId)) continue
             if (keepOffline && e.pinned) continue
@@ -446,6 +495,11 @@ class CacheManager(private val s: Services) {
         s.db.dropRemovedUncached()
         return freed
     }
+
+    private fun pinnedLowPaths(): Set<String> =
+        s.db.pinnedSongIds().mapTo(mutableSetOf()) { id ->
+            File(cachedLowDir, "${safeName(id)}_${s.settings.lowerBitrate}.opus").absolutePath
+        }
 
     companion object {
         private const val TAG = "CacheManager"

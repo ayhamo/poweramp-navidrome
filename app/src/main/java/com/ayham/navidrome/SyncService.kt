@@ -94,7 +94,10 @@ class SyncService : Service() {
     }
 
     private suspend fun downloadPinned() {
-        val ids = s.db.refreshPinnedFlags()
+        val missing = s.db.refreshPinnedFlags()
+        val lowerAlways = s.settings.streamQuality == StreamQuality.LOWER_ALWAYS
+        val lowerOnly = lowerAlways && s.settings.cacheLowerQualityFiles
+        val ids = if (lowerAlways) (missing + s.db.pinnedSongIds()).distinct() else missing
         if (ids.isEmpty()) {
             s.status.value = s.status.value.copy(running = false)
             return
@@ -105,6 +108,7 @@ class SyncService : Service() {
         }
         val done = AtomicInteger(0)
         val failed = AtomicInteger(0)
+        val lowerPaused = AtomicInteger(0)
         report("Downloading 0 / ${ids.size}")
         // CacheManager runs two downloads at a time; feed it in slices of two.
         for ((i, chunk) in ids.chunked(2).withIndex()) {
@@ -116,10 +120,25 @@ class SyncService : Service() {
             }
             chunk.map { id ->
                 scope.async {
-                    if (!s.cache.downloadNow(id)) failed.incrementAndGet()
+                    val originalOk = lowerOnly || s.cache.downloadNow(id)
+                    val lowerOk = when {
+                        !lowerAlways -> true
+                        s.settings.wifiOnlyDownloads && s.cache.isMetered() -> {
+                            lowerPaused.incrementAndGet()
+                            true
+                        }
+                        else -> s.cache.downloadLowerNow(id)
+                    }
+                    if (!originalOk || !lowerOk) failed.incrementAndGet()
                     report("Downloading ${done.incrementAndGet()} / ${ids.size}")
                 }
             }.awaitAll()
+            if (lowerPaused.get() > 0) {
+                s.sync.notifyChanged()
+                val waiting = ids.size - done.get() + lowerPaused.get()
+                s.status.value = WorkStatus(running = false, message = "$waiting offline songs wait for Wi-Fi")
+                return
+            }
         }
         s.sync.notifyChanged()
         val msg = "Offline: ${ids.size - failed.get()} downloaded" + if (failed.get() > 0) ", ${failed.get()} failed" else ""
