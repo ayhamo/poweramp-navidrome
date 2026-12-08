@@ -34,6 +34,8 @@ Your password is not stored. The app keeps the Subsonic token (an MD5 of passwor
 
 Turn off battery optimisation for the app (there's a button) so downloads and scrobbles aren't cut off in the background.
 
+**Google Play Protect warning.** Play Protect may flag the app as harmful or unknown and suggest removing it. The app isn't on the Play Store, so Google has never reviewed it. You can check that your APK is the one built from this source (see below). To keep it installed, tap **More details** in the warning and then **Install anyway** or **Keep app**.
+
 ## Verifying the APK
 
 Every release is built by [GitHub Actions](.github/workflows/build.yml) from the tagged source in this repository. Nothing is built on my machine.
