@@ -52,6 +52,10 @@ class Settings(ctx: Context) {
         get() = p.getLong("cacheLimitMb", 0)
         set(v) = p.edit { putLong("cacheLimitMb", v) }
 
+    var cacheLowerQualityFiles: Boolean
+        get() = p.getBoolean("cacheLowerQualityFiles", false)
+        set(v) = p.edit { putBoolean("cacheLowerQualityFiles", v) }
+
     var prefetch: Prefetch
         get() = Prefetch.entries.getOrElse(p.getInt("prefetch", Prefetch.NEXT.ordinal)) { Prefetch.NEXT }
         set(v) = p.edit { putInt("prefetch", v.ordinal) }
@@ -78,8 +82,8 @@ class Settings(ctx: Context) {
 }
 
 /**
- * Quality of songs that are not on the phone yet. Lower quality is a temporary Opus copy: it is never
- * kept in the cache, so the cache only ever holds the original files.
+ * Quality of songs that are not on the phone yet. Lower quality is an Opus copy; it is temporary
+ * unless [Settings.cacheLowerQualityFiles] is enabled.
  */
 enum class StreamQuality(val label: String) {
     ORIGINAL("Original"),

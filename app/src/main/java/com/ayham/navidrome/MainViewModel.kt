@@ -31,6 +31,9 @@ data class UiState(
     val wifiOnlyDownloads: Boolean = true,
     val streamQuality: StreamQuality = StreamQuality.ORIGINAL,
     val lowerBitrate: Int = 128,
+    val cacheLowerQualityFiles: Boolean = false,
+    val lowerCachedFiles: Int = 0,
+    val lowerCachedBytes: Long = 0,
     val connecting: Boolean = false,
     val connectError: String? = null,
     val toast: String? = null,
@@ -52,6 +55,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 val st = s.settings
+                val lowerCached = s.cache.cachedLowerStats()
                 UiState(
                     configured = st.isConfigured,
                     serverUrl = st.serverUrl,
@@ -73,6 +77,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     wifiOnlyDownloads = st.wifiOnlyDownloads,
                     streamQuality = st.streamQuality,
                     lowerBitrate = st.lowerBitrate,
+                    cacheLowerQualityFiles = st.cacheLowerQualityFiles,
+                    lowerCachedFiles = lowerCached.first,
+                    lowerCachedBytes = lowerCached.second,
                 )
             }
             // Refreshes overlap; only the library and settings fields come from here, so a toast or
@@ -160,6 +167,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setLowerBitrate(kbps: Int) {
         s.settings.lowerBitrate = kbps
+        refresh()
+    }
+
+    fun setCacheLowerQualityFiles(on: Boolean) {
+        s.settings.cacheLowerQualityFiles = on
         refresh()
     }
 

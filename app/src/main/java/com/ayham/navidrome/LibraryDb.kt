@@ -438,6 +438,13 @@ class LibraryDb(ctx: Context) : SQLiteOpenHelper(ctx, "library.db", null, 7) {
         }
     }
 
+    fun pinnedSongIds(): List<String> =
+        readableDatabase.rawQuery(
+            """SELECT c.songId FROM cache c JOIN songs s ON s.id = c.songId
+               WHERE c.pinned = 1 AND s.removed = 0 ORDER BY c.songId""",
+            null,
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
     // ---------------------------------------------------------------- lyrics
 
     fun lyrics(songId: String): Lyrics? =
