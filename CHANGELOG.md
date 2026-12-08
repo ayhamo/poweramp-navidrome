@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.0.0
+
+### Added
+
+- **Keep lower-quality copies on the phone.** With Lower on mobile data or Lower always selected, the new **Cache lower quality files** switch under Offline and cache keeps the Opus copies instead of throwing them away, so a song isn't downloaded again every time you play it. They count toward the cache size limit and are removed first when it is reached. When a song's original file is downloaded later, its Opus copy is deleted. Thanks to @LeoBound (#3).
+- **Offline albums in Opus.** With Lower always and Cache lower quality files both on, albums you keep offline are downloaded as Opus copies instead of originals, which takes much less space for a FLAC library. Originals already on the phone are kept.
+
+### Changed
+
+- The README now explains the Google Play Protect warning and how to keep the app installed (#1).
+
 ## v0.2.1
 
 ### Fixed
