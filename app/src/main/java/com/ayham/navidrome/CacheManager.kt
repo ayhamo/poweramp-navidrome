@@ -90,6 +90,9 @@ class CacheManager(private val s: Services) {
         return if (persistent || s.settings.cacheLowerQualityFiles || cached.isFile) cached else File(lowDir, name)
     }
 
+    fun hasCachedLower(songId: String): Boolean =
+        s.db.song(songId)?.let { lowFile(it.song, persistent = true).let { f -> f.isFile && f.length() > 0 } } ?: false
+
     fun cachedLowerStats(): Pair<Int, Long> {
         val files = cachedLowDir.listFiles { f -> f.name.endsWith(".opus") && f.isFile } ?: return 0 to 0L
         return files.size to files.sumOf { it.length() }
