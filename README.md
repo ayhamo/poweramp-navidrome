@@ -84,3 +84,7 @@ Or with JDK 17, the Android SDK (platform 36) and Gradle 8.14: `gradle assembleD
 
 - [Poweramp API](https://github.com/maxmpz/powerampapi) by Maksim Petrov. `poweramp_api_lib/` is a copy of its library, under its own [license](poweramp_api_lib/LICENSE.txt).
 - The idea came from a Subsonic provider for Poweramp shown on Reddit, which is no longer public.
+
+## License
+
+[MIT](LICENSE), except `poweramp_api_lib/`, which keeps its own [license](poweramp_api_lib/LICENSE.txt).
