@@ -23,6 +23,9 @@ class App : Application() {
         nm.createNotificationChannel(
             NotificationChannel(SyncService.CHANNEL, "Sync and downloads", NotificationManager.IMPORTANCE_LOW)
         )
+        nm.createNotificationChannel(
+            NotificationChannel(UpdateChecker.CHANNEL, "New versions", NotificationManager.IMPORTANCE_DEFAULT)
+        )
     }
 
     companion object {
@@ -50,6 +53,7 @@ class Services(val ctx: Context) {
     val lyrics = LyricsRepo(this)
     val sync = SyncManager(this)
     val scrobbler = Scrobbler(this)
+    val updates = UpdateChecker(this)
     val status = MutableStateFlow(WorkStatus())
 
     /** Bumped whenever the library or cache changes, so the screen refreshes on its own. */

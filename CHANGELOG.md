@@ -5,6 +5,7 @@
 ### Added
 
 - **Automatic switching between server addresses.** Under the new **Server addresses** card you can add the other addresses of your server, such as its Tailscale address or a domain. The app uses the first one in the list that answers. It looks again when the network changes or a request fails, so you no longer have to paste the address when you leave home. A download cut off by the switch resumes on the new address.
+- **Update notifications.** The app checks GitHub for a new version at most once a day, when you open it or Poweramp plays something, and shows a notification when there is one. Tapping it downloads the APK, which you then open to install. The same download is offered at the top of the app until you update. Turn it off with **Tell me about new versions**.
 
 ### Changed
 

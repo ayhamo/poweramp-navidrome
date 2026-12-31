@@ -32,6 +32,9 @@ data class UiState(
     val cacheLimitMb: Long = 0,
     val useAlbumSuffix: Boolean = false,
     val albumSuffix: String = "",
+    val updateCheck: Boolean = true,
+    /** A newer version of the app, if there is one. */
+    val update: Release? = null,
     val scrobble: Boolean = true,
     val pendingScrobbles: Int = 0,
     val ratings: Boolean = true,
@@ -82,6 +85,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     cacheLimitMb = st.cacheLimitMb,
                     useAlbumSuffix = st.useAlbumSuffix,
                     albumSuffix = st.albumSuffix,
+                    updateCheck = s.updates.enabled,
+                    update = s.updates.available,
                     scrobble = s.scrobbler.enabled,
                     pendingScrobbles = s.db.pendingScrobbles().size,
                     ratings = s.scrobbler.ratingsEnabled,
@@ -247,6 +252,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Shows the address in use when the screen opens. */
     fun checkAddress() = io {
         s.client()?.run { recheck(); locate() }
+    }
+
+    fun checkForUpdate() = s.updates.checkIfDue()
+
+    fun setUpdateCheck(on: Boolean) {
+        s.updates.enabled = on
+        s.updates.checkIfDue()
+        refresh()
     }
 
     fun setScrobble(on: Boolean) {

@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         vm.refresh()
         vm.checkAddress()
+        vm.checkForUpdate()
         vm.flushScrobbles()
         if (vm.takeRescanPending()) PowerampBridge.rescan(this) // a sync finished while we were away
     }
@@ -147,6 +148,8 @@ private fun MainScreen(vm: MainViewModel, act: MainActivity.Actions) {
             )
         }
 
+        st.update?.let { item { UpdateCard(it) } }
+
         if (!st.configured) {
             item { LoginCard(st, vm, act) }
         } else {
@@ -156,6 +159,7 @@ private fun MainScreen(vm: MainViewModel, act: MainActivity.Actions) {
                 SwitchRow("Accept untrusted HTTPS certificates", st.trustAllCerts) { vm.setTrustAll(it) }
                 SwitchRow("Send plays to Navidrome (scrobble)", st.scrobble) { vm.setScrobble(it) }
                 SwitchRow("Send likes and ratings to Navidrome", st.ratings) { vm.setRatings(it) }
+                SwitchRow("Tell me about new versions", st.updateCheck) { vm.setUpdateCheck(it) }
             }
             item {
                 PillButton("Sync library", filled = true, enabled = !work.running) { act.askNotifications(); act.sync() }
@@ -253,6 +257,20 @@ private fun ConnectedCard(st: UiState, work: WorkStatus) {
             work.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 ?: work.message.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
+    }
+}
+
+@Composable
+private fun UpdateCard(r: Release) {
+    val uri = LocalUriHandler.current
+    InfoCard {
+        Text("Version ${r.version} is out", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+        Text(
+            "Download it and open the file to install it over this version. Your library, cache and settings stay.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PillButton("Download", filled = true) { runCatching { uri.openUri(r.download) } }
+        PillButton("What's new") { runCatching { uri.openUri(r.page) } }
     }
 }
 

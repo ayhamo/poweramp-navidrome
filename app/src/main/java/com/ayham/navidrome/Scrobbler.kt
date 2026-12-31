@@ -182,6 +182,7 @@ class PowerampEventReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val s = App.services(context)
         val ts = intent.getLongExtra(PowerampAPI.EXTRA_TIMESTAMP, System.currentTimeMillis())
+        s.updates.checkIfDue()
         worker.execute {
             try {
                 when (intent.action) {

@@ -16,11 +16,14 @@ It uses Poweramp's official [Track Provider API](https://github.com/maxmpz/power
 - **Scrobbling.** Plays are sent to Navidrome, which shows "now playing" and forwards to Last.fm or ListenBrainz if you linked them. Offline plays are sent later.
 - **Likes and ratings.** Like in Poweramp = ❤ and 5 stars in Navidrome; 2–4 stars = that many stars; unlike = 1 star; no rating clears both.
 - **Lower quality (optional).** Opus at 96, 128 or 192 kbps, on mobile data only or always. Lower-quality copies can be cached separately and never replace originals already on the phone.
+- **Update notifications.** The app tells you when a new version is out, and a tap downloads it.
 - **Kept apart from local music.** Navidrome songs live in their own "Navidrome" folder in Poweramp. An optional suffix on album names keeps them from merging with local albums of the same name.
 
 ## What it does to your server
 
 Nothing it shouldn't. The app only reads your library, plus three calls that are the point of the features above: `scrobble`, `star`/`unstar` and `setRating`. Deleting or editing tags in Poweramp never reaches the server; Poweramp reports the action as failed and the song stays.
+
+The only other address the app contacts is GitHub, at most once a day, to see if there is a new version. Turn off **Tell me about new versions** to stop that.
 
 Your password is not stored. The app keeps the Subsonic token (an MD5 of password + random salt) and the salt, as the Subsonic API requires. That token works like a password, so use https outside your home network: an address typed without `http://` or `https://` is tried as https (plain http only for home-network addresses), and the app warns when a saved address sends it unencrypted over the internet.
 
