@@ -8,6 +8,7 @@ It uses Poweramp's official [Track Provider API](https://github.com/maxmpz/power
 
 - **Full quality.** Songs stream as the original files (FLAC, Opus, MP3, AAC…), byte-identical to the server. Hi-res FLAC included.
 - **Crossfade and gapless.** Poweramp plays these songs like local files, and the next song is downloaded ahead so transitions stay smooth.
+- **Home and away addresses.** Give the app every address of your server, such as the home one and the Tailscale one. It uses the first in the list that answers and switches by itself when you leave or come back.
 - **Cache that keeps.** A song you've played stays on the phone until you clear it, even if it's later deleted from the server. An optional size limit removes the least recently played songs.
 - **Offline albums.** Pick albums (or the whole library) to keep on the phone. Optionally only over Wi-Fi. With **Lower always** and **Cache lower quality files** enabled, pinned songs download as persistent Opus copies instead of also downloading an original; originals already on the phone are kept.
 - **Playlists and radio.** Your Navidrome playlists and internet radio stations appear in Poweramp's Playlists and Streams.
@@ -31,6 +32,8 @@ Your password is not stored. The app keeps the Subsonic token (an MD5 of passwor
 2. Open **Navidrome for Poweramp**, enter your server address, user and password, and wait for the first sync. Logging in to a different server or user clears the old library and cache from the phone; logging in again to the same account (e.g. after a password change) keeps everything.
 3. Tap **Add to Poweramp Music Folders** and tick **Navidrome**. If it isn't in the list, tap **+** in that screen, open the picker's menu (☰), choose **Navidrome** and tap **Use this folder**. Poweramp scans it in a few seconds without downloading anything.
 4. Play. After changes on the server, open the app and tap **Sync library**; Poweramp rescans by itself.
+
+**Using the server away from home?** Under **Server addresses**, add its Tailscale address or domain. Put the one you prefer at the top, usually the home address. An address that can't be reached yet is saved if you type it with `http://` or `https://`.
 
 Turn off battery optimisation for the app (there's a button) so downloads and scrobbles aren't cut off in the background.
 
@@ -61,6 +64,8 @@ Poweramp asks the plugin (an Android `DocumentsProvider`) for folders and tracks
 
 - if it's on the phone, Poweramp gets the file directly;
 - if not, the plugin downloads it and hands Poweramp a stream that fills as the download runs. Seeking past the downloaded part fetches that range directly. The finished file goes into the cache.
+
+With several server addresses, the plugin asks all of them when the network changes or a request fails, and keeps the first in your list that answers. This check doesn't include your login. A download cut off by the switch resumes on the new address.
 
 Covers and lyrics are fetched once and kept. Poweramp's track-change events drive scrobbling and rating sync, so the plugin doesn't need to run in the background otherwise.
 

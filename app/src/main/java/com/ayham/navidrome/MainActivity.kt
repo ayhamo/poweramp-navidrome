@@ -38,6 +38,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.refresh()
+        vm.checkAddress()
         vm.flushScrobbles()
         if (vm.takeRescanPending()) PowerampBridge.rescan(this) // a sync finished while we were away
     }
@@ -149,6 +151,7 @@ private fun MainScreen(vm: MainViewModel, act: MainActivity.Actions) {
             item { LoginCard(st, vm, act) }
         } else {
             item { ConnectedCard(st, work) }
+            item { AddressCard(st, vm) }
             item {
                 SwitchRow("Accept untrusted HTTPS certificates", st.trustAllCerts) { vm.setTrustAll(it) }
                 SwitchRow("Send plays to Navidrome (scrobble)", st.scrobble) { vm.setScrobble(it) }
@@ -222,8 +225,8 @@ private fun ConnectedCard(st: UiState, work: WorkStatus) {
     InfoCard {
         Text("Connected", fontSize = 30.sp, color = MaterialTheme.colorScheme.primary)
         if (st.serverVersion.isNotBlank()) Text(st.serverVersion, style = MaterialTheme.typography.titleLarge)
-        Text(st.serverUrl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (SubsonicClient.isInsecureRemote(st.serverUrl)) {
+        Text(st.activeUrl ?: st.serverUrl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (st.addresses.any(SubsonicClient::isInsecureRemote)) {
             Text(
                 "Unencrypted connection over the internet: your login token can be read on the way. Use https.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
@@ -249,6 +252,41 @@ private fun ConnectedCard(st: UiState, work: WorkStatus) {
         } else {
             work.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 ?: work.message.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
+
+@Composable
+private fun AddressCard(st: UiState, vm: MainViewModel) {
+    var url by remember { mutableStateOf("") }
+    InfoCard {
+        Text("Server addresses", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Add the other addresses of this server, such as its Tailscale address. The app uses the " +
+                "first one in the list that answers and switches by itself when you leave or come home.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        st.addresses.forEachIndexed { i, address ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(address, style = MaterialTheme.typography.bodyLarge)
+                    if (address == st.activeUrl) {
+                        Text("In use", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                if (i > 0) TextButton({ vm.moveAddressUp(address) }) { Text("Move up") }
+                if (st.addresses.size > 1) TextButton({ vm.removeAddress(address) }) { Text("Remove") }
+            }
+        }
+        if (st.addresses.size > 1 && st.activeUrl == null) {
+            Text("None of them answers right now.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Another address") },
+            placeholder = { Text("http://100.101.102.103:4533") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        st.addressError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        PillButton(if (st.addingAddress) "Checking…" else "Add address", enabled = !st.addingAddress && url.isNotBlank()) {
+            vm.addAddress(url) { url = "" }
         }
     }
 }

@@ -41,6 +41,9 @@ jobs:
       - name: Android SDK packages
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
+      - name: Tests
+        run: gradle --no-daemon testDebugUnitTest
+
       - name: Debug build (pull requests)
         if: github.event_name == 'pull_request'
         run: gradle --no-daemon assembleDebug

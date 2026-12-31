@@ -9,10 +9,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 data class UiState(
     val configured: Boolean = false,
     val serverUrl: String = "",
+    val addresses: List<String> = emptyList(),
+    /** The address in use; null while none has answered. */
+    val activeUrl: String? = null,
     val username: String = "",
     val serverVersion: String = "",
     val trustAllCerts: Boolean = false,
@@ -36,6 +43,8 @@ data class UiState(
     val lowerCachedBytes: Long = 0,
     val connecting: Boolean = false,
     val connectError: String? = null,
+    val addingAddress: Boolean = false,
+    val addressError: String? = null,
     val toast: String? = null,
 )
 
@@ -59,6 +68,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 UiState(
                     configured = st.isConfigured,
                     serverUrl = st.serverUrl,
+                    addresses = st.addresses,
+                    activeUrl = s.client()?.activeUrl,
                     username = st.username,
                     serverVersion = st.serverVersion,
                     trustAllCerts = st.trustAllCerts,
@@ -84,7 +95,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             // Refreshes overlap; only the library and settings fields come from here, so a toast or
             // connect state set meanwhile is not overwritten with an older copy.
-            _state.update { cur -> loaded.copy(connecting = cur.connecting, connectError = cur.connectError, toast = cur.toast) }
+            _state.update { cur -> 
+                loaded.copy(
+                    connecting = cur.connecting, connectError = cur.connectError,
+                    addingAddress = cur.addingAddress, addressError = cur.addressError, toast = cur.toast,
+                )
+            }
         }
     }
 
@@ -99,13 +115,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val (salt, token) = SubsonicClient.makeToken(password)
                     val typed = url.trim()
-                    val candidates = if (SubsonicClient.hasScheme(typed)) listOf(typed)
-                    else listOfNotNull("https://$typed", "http://$typed".takeIf { SubsonicClient.isLocalAddress(typed) })
                     var error: Exception? = null
-                    for (candidate in candidates) {
+                    for (candidate in candidates(typed)) {
                         var pin = ""
                         val info = try {
-                            SubsonicClient(candidate, user.trim(), salt, token, trustAll) { pin = it }.ping()
+                            SubsonicClient(listOf(ServerAddress(candidate)), user.trim(), salt, token, trustAll, { _, fp -> pin = fp }).ping()
                         } catch (e: SubsonicException) {
                             throw e // the server answered (e.g. wrong password): no other address to try
                         } catch (e: Exception) {
@@ -114,15 +128,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         val newUrl = SubsonicClient.normalizeUrl(candidate)
                         val st = s.settings
-                        val sameAccount = st.serverUrl.isBlank() ||
-                            (sameServer(st.serverUrl, newUrl) && st.username == user.trim())
-                        if (!sameAccount) s.forgetLibrary()
-                        st.serverUrl = newUrl
+                        val saved = st.addresses
+                        val known = saved.any { sameServer(it, newUrl) }
+                        val sameAccount = saved.isEmpty() || (known && st.username == user.trim())
+                        if (!sameAccount) {
+                            s.forgetLibrary()
+                            st.clearCertPins()
+                        }
+                        // The same account keeps its other addresses.
+                        st.addresses = if (sameAccount && known) saved.map { if (sameServer(it, newUrl)) newUrl else it } else listOf(newUrl)
                         st.username = user.trim()
                         st.salt = salt
                         st.token = token
                         st.trustAllCerts = trustAll
-                        st.certPin = pin
+                        st.setCertPin(newUrl, pin)
                         st.serverVersion = info.label
                         s.sync.notifyChanged()
                         return@runCatching
@@ -143,6 +162,91 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 onConnected()
             }
         }
+    }
+
+    /**
+     * Adds another address of the same server. One that answers must accept the saved login and have the
+     * same songs; one that can't be reached from here (Tailscale is off, say) is saved as typed.
+     */
+    fun addAddress(url: String, onAdded: () -> Unit) {
+        _state.update { it.copy(addingAddress = true, addressError = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val st = s.settings
+                    val typed = url.trim()
+                    var error: Exception? = null
+                    var added: String? = null
+                    for (candidate in candidates(typed)) {
+                        val newUrl = SubsonicClient.normalizeUrl(candidate)
+                        if (st.addresses.any { sameServer(it, newUrl) }) throw IOException("$newUrl is already in the list.")
+                        var pin = ""
+                        val client = SubsonicClient(
+                            listOf(ServerAddress(newUrl)), st.username, st.salt, st.token, st.trustAllCerts, { _, fp -> pin = fp },
+                        )
+                        try {
+                            client.ping()
+                        } catch (e: SubsonicException) {
+                            throw IOException("$newUrl refused the login: ${e.message}", e)
+                        } catch (e: Exception) {
+                            error = e
+                            continue
+                        }
+                        val sample = s.db.sampleSongIds()
+                        if (sample.isNotEmpty() && sample.none { client.hasSong(it) }) {
+                            throw IOException("$newUrl has a different library. Only add other addresses of the same server.")
+                        }
+                        st.setCertPin(newUrl, pin)
+                        added = newUrl
+                        break
+                    }
+                    if (added == null) {
+                        val e = error ?: IOException("No address to try")
+                        val unreachable = e is SocketException || e is SocketTimeoutException || e is UnknownHostException
+                        if (!unreachable) throw e
+                        if (!SubsonicClient.hasScheme(typed)) {
+                            throw IOException("$typed can't be reached right now. To save it anyway, type http:// or https:// in front.", e)
+                        }
+                        val newUrl = SubsonicClient.normalizeUrl(typed)
+                        // Its certificate has to be seen once on a network where the address is really the server.
+                        if (st.trustAllCerts && newUrl.startsWith("https://", true)) {
+                            throw IOException("$newUrl can't be reached right now. Add it while it is, so its certificate can be remembered.", e)
+                        }
+                        added = newUrl
+                        _state.update { it.copy(toast = "Saved. It didn't answer just now, so check it for typos.") }
+                    }
+                    st.addresses = st.addresses + added
+                    s.client()?.locate()
+                }
+            }
+            _state.update { it.copy(addingAddress = false, addressError = result.exceptionOrNull()?.let { e -> e.message ?: e.toString() }) }
+            refresh()
+            if (result.isSuccess) onAdded()
+        }
+    }
+
+    fun removeAddress(url: String) = io {
+        val left = s.settings.addresses - url
+        if (left.isNotEmpty()) {
+            s.settings.addresses = left
+            s.settings.setCertPin(url, "")
+            s.client()?.locate()
+        }
+    }
+
+    fun moveAddressUp(url: String) = io {
+        val list = s.settings.addresses.toMutableList()
+        val i = list.indexOf(url)
+        if (i > 0) {
+            list.add(i - 1, list.removeAt(i))
+            s.settings.addresses = list
+            s.client()?.locate()
+        }
+    }
+
+    /** Shows the address in use when the screen opens. */
+    fun checkAddress() = io {
+        s.client()?.run { recheck(); locate() }
     }
 
     fun setScrobble(on: Boolean) {
@@ -183,7 +287,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Turning it on (again) pins the certificate the server presents next, e.g. after renewing it. */
     fun setTrustAll(on: Boolean) {
-        s.settings.certPin = ""
+        s.settings.clearCertPins()
         s.settings.trustAllCerts = on
         refresh()
     }
@@ -241,6 +345,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+/** Without a scheme: https first, plain http only for home-network addresses. */
+private fun candidates(typed: String): List<String> =
+    if (SubsonicClient.hasScheme(typed)) listOf(typed)
+    else listOfNotNull("https://$typed", "http://$typed".takeIf { SubsonicClient.isLocalAddress(typed) })
 
 /** Same server whether or not the address was saved with a trailing slash or a different scheme case. */
 private fun sameServer(a: String, b: String): Boolean =

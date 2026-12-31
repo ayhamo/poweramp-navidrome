@@ -4,6 +4,11 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -68,16 +73,32 @@ class Services(val ctx: Context) {
     fun client(): SubsonicClient? {
         val s = settings
         if (s.serverUrl.isBlank() || s.token.isBlank()) return null
-        // The pin is in the key so that clearing it (the trust switch turned off and on) drops the client
-        // holding the old one. Filling it in on the first connection rebuilds the client once; harmless.
-        val key = "${s.serverUrl}|${s.username}|${s.salt}|${s.token}|${s.trustAllCerts}|${s.certPin}"
+        // The pins are in the key so that clearing them (the trust switch turned off and on) drops the client
+        // holding the old ones. Filling them in on the first connection rebuilds the client once; harmless.
+        val addresses = s.addresses.map { ServerAddress(it, s.certPin(it)) }
+        val key = "$addresses|${s.username}|${s.salt}|${s.token}|${s.trustAllCerts}"
         cachedClient?.let { if (clientKey == key) return it }
         return synchronized(this) {
-            SubsonicClient(s.serverUrl, s.username, s.salt, s.token, s.trustAllCerts, s.certPin) { s.certPin = it }.also {
+            SubsonicClient(addresses, s.username, s.salt, s.token, s.trustAllCerts, s::setCertPin, ::changed).also {
                 cachedClient = it
                 clientKey = key
             }
         }
+    }
+
+    init {
+        // Leaving home, coming back, or Tailscale going on or off: look for the best address again.
+        // VPNs are left out of a request by default, and Tailscale is one.
+        val anyNetwork = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { cachedClient?.recheck() }
+            override fun onLost(network: Network) { cachedClient?.recheck() }
+        }
+        runCatching { ctx.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(anyNetwork, callback) }
+            .onFailure { Log.w("Services", "network changes not watched: $it") } // a failed request still triggers a switch
     }
 
     val authority: String get() = ctx.packageName + ".provider"

@@ -77,6 +77,7 @@ class SyncManager(private val s: Services) {
     fun run(progress: (String) -> Unit): LibraryDb.SyncResult {
         val c = s.client() ?: throw IllegalStateException("No server set up")
         progress("Contacting server…")
+        c.recheck()
         s.settings.serverVersion = c.ping().label
         progress("Loading artists…")
         val artists = c.artists()

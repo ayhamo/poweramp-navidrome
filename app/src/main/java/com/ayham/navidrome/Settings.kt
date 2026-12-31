@@ -10,9 +10,23 @@ import androidx.core.content.edit
 class Settings(ctx: Context) {
     private val p = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    var serverUrl: String
-        get() = p.getString("serverUrl", "")!!
-        set(v) = p.edit { putString("serverUrl", v) }
+    init {
+        // v1.0.0 and older kept one address and its certificate under "certPin".
+        p.getString("certPin", null)?.let { pin ->
+            p.edit {
+                if (pin.isNotBlank() && serverUrl.isNotBlank()) putString(PIN + serverUrl, pin)
+                remove("certPin")
+            }
+        }
+    }
+
+    /** All addresses of the server, preferred first. One per line; older versions saved a single one here. */
+    var addresses: List<String>
+        get() = p.getString("serverUrl", "")!!.split('\n').filter { it.isNotBlank() }
+        set(v) = p.edit { putString("serverUrl", v.joinToString("\n")) }
+
+    /** The preferred address; blank until a server is set up. */
+    val serverUrl: String get() = addresses.firstOrNull().orEmpty()
     var username: String
         get() = p.getString("username", "")!!
         set(v) = p.edit { putString("username", v) }
@@ -26,10 +40,15 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("trustAllCerts", false)
         set(v) = p.edit { putBoolean("trustAllCerts", v) }
 
-    /** SHA-256 of the server certificate pinned while [trustAllCerts] is on; blank = pin on next connection. */
-    var certPin: String
-        get() = p.getString("certPin", "")!!
-        set(v) = p.edit { putString("certPin", v) }
+    /** SHA-256 of the certificate pinned for an address while [trustAllCerts] is on; blank = pin on next connection. */
+    fun certPin(url: String): String = p.getString(PIN + url, "")!!
+
+    fun setCertPin(url: String, pin: String) = p.edit { putString(PIN + url, pin) }
+
+    fun clearCertPins() {
+        val keys = p.all.keys.filter { it.startsWith(PIN) }
+        p.edit { keys.forEach { remove(it) } }
+    }
 
     /** Server line shown on the main card, e.g. "navidrome 0.64.2". */
     var serverVersion: String
@@ -76,8 +95,13 @@ class Settings(ctx: Context) {
 
     val isConfigured: Boolean get() = serverUrl.isNotBlank() && token.isNotBlank()
 
-    fun logout() = p.edit {
-        remove("token"); remove("salt"); remove("serverVersion"); remove("lastSync"); remove("certPin")
+    fun logout() {
+        clearCertPins()
+        p.edit { remove("token"); remove("salt"); remove("serverVersion"); remove("lastSync") }
+    }
+
+    private companion object {
+        const val PIN = "certPin:"
     }
 }
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.0
+
+### Added
+
+- **Automatic switching between server addresses.** Under the new **Server addresses** card you can add the other addresses of your server, such as its Tailscale address or a domain. The app uses the first one in the list that answers. It looks again when the network changes or a request fails, so you no longer have to paste the address when you leave home. A download cut off by the switch resumes on the new address.
+
+### Changed
+
+- Logging in again with any of the saved addresses keeps the library and cache. Before, only the one saved address counted as the same server.
+
 ## v1.0.0
 
 ### Added

@@ -150,6 +150,12 @@ class LibraryDb(ctx: Context) : SQLiteOpenHelper(ctx, "library.db", null, 7) {
             buildList { while (c.moveToNext()) add(c.toSongRow()) }
         }
 
+    /** A few songs the server should have, to check that a new address leads to the same library. */
+    fun sampleSongIds(): List<String> =
+        readableDatabase.rawQuery("SELECT id FROM songs WHERE removed = 0 ORDER BY RANDOM() LIMIT 5", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+
     fun setHasLyrics(songId: String, has: Boolean) {
         writableDatabase.execSQL("UPDATE songs SET hasLyrics = ? WHERE id = ?", arrayOf<Any>(if (has) 1 else 0, songId))
     }

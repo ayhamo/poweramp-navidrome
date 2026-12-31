@@ -1,5 +1,6 @@
 package com.ayham.navidrome
 
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -14,6 +15,7 @@ import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
@@ -21,6 +23,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.thread
 
 /**
  * The server answered with a Subsonic error. [code] is the Subsonic error code (0 if missing), e.g.
@@ -83,27 +86,144 @@ data class Lyrics(val synced: String?, val plain: String?) {
     val isEmpty: Boolean get() = synced.isNullOrBlank() && plain.isNullOrBlank()
 }
 
+/** One address of the server. [certPin] is the SHA-256 of the self-signed certificate trusted there; blank = not pinned yet. */
+data class ServerAddress(val url: String, val certPin: String = "")
+
 /**
  * Minimal Subsonic / OpenSubsonic client with token auth (u, t = md5(password + s), s).
  * Every call is blocking; run it off the main thread.
+ *
+ * The server can have several addresses (home network, Tailscale, a domain), in order of preference.
+ * The first one that answers is used until the network changes ([recheck]) or a request to it fails;
+ * then all are tried again and the failed request is repeated on the new address.
  */
 class SubsonicClient(
-    serverUrl: String,
+    addresses: List<ServerAddress>,
     private val user: String,
     private val salt: String,
     private val token: String,
     trustAll: Boolean,
-    /** SHA-256 of the self-signed certificate trusted for this server; blank = not pinned yet. */
-    certPin: String = "",
-    /** Called with the fingerprint when a blank [certPin] gets pinned on the first connection. */
-    onPin: (String) -> Unit = {},
+    /** Called with the address and fingerprint when a blank [ServerAddress.certPin] gets pinned on the first connection. */
+    onPin: (String, String) -> Unit = { _, _ -> },
+    /** Called when [activeUrl] changes. */
+    private val onAddress: () -> Unit = {},
 ) {
-    private val base: HttpUrl = normalizeUrl(serverUrl).toHttpUrl()
+    private class Endpoint(val url: String, val http: OkHttpClient) {
+        val base: HttpUrl = normalizeUrl(url).toHttpUrl()
 
-    val http: OkHttpClient = httpClient(trustAll, certPin, onPin)
+        /** No kept connections: after a network change an old one can look alive and only time out. */
+        private val probeHttp = http.newBuilder()
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .callTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build()
 
-    fun url(method: String, vararg params: Pair<String, Any>): HttpUrl =
-        base.newBuilder()
+        /**
+         * A Subsonic server is reachable here. Sent without the login, since on another network a home
+         * address may belong to someone else's device; the server's "missing parameter" error is answer enough.
+         */
+        fun answers(): Boolean = try {
+            val url = base.newBuilder().addPathSegment("rest").addPathSegment("ping")
+                .addQueryParameter("v", API_VERSION).addQueryParameter("c", CLIENT_NAME).addQueryParameter("f", "json")
+                .build()
+            probeHttp.newCall(Request.Builder().url(url).build()).execute()
+                .use { it.peekBody(64 * 1024).string().contains("subsonic-response") }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private val endpoints: List<Endpoint> = addresses.map { a ->
+        val http = httpClient(trustAll, a.certPin) { onPin(a.url, it) }
+        // With another address to try, give up on a dead one sooner.
+        Endpoint(a.url, if (addresses.size > 1) http.newBuilder().connectTimeout(5, TimeUnit.SECONDS).build() else http)
+    }
+
+    private val pickLock = Any()
+    @Volatile private var active: Endpoint = endpoints.first()
+    @Volatile private var stale = endpoints.size > 1
+    private var lastMiss = 0L
+
+    /** The address in use; null while none of several has answered. */
+    @Volatile var activeUrl: String? = endpoints.singleOrNull()?.url
+        private set
+
+    /** The next request looks for the best address again (the network changed). */
+    fun recheck() {
+        if (endpoints.size > 1) stale = true
+    }
+
+    /** Finds the address to use now, if that isn't known, without sending a request. */
+    fun locate() {
+        runCatching { current() }
+    }
+
+    /** The address to use. [failed] = the one a request just failed on. Throws when none answers. */
+    private fun current(failed: Endpoint? = null): Endpoint {
+        if (endpoints.size == 1) return endpoints[0]
+        if (failed == null && !stale) return active
+        synchronized(pickLock) {
+            if (!stale && failed !== active) return active // found by another thread meanwhile
+            // Requests that queued up behind a search that found nothing don't each repeat it.
+            if (System.nanoTime() / 1_000_000 - lastMiss < 1000 && lastMiss != 0L) throw IOException(NO_ANSWER)
+            stale = false
+            val found = pick()
+            if (found == null) {
+                stale = true
+                lastMiss = System.nanoTime() / 1_000_000
+            } else {
+                active = found
+                lastMiss = 0
+            }
+            if (activeUrl != found?.url) {
+                activeUrl = found?.url
+                onAddress()
+            }
+            return found ?: throw IOException(NO_ANSWER)
+        }
+    }
+
+    /** Asks all addresses at once. The first in the list wins if it answers shortly after the fastest one. */
+    private fun pick(): Endpoint? {
+        val results = LinkedBlockingQueue<Pair<Int, Boolean>>()
+        endpoints.forEachIndexed { i, ep -> thread(isDaemon = true, name = "probe-$i") { results.put(i to ep.answers()) } }
+        val waiting = endpoints.indices.toMutableSet()
+        var best = -1
+        var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PROBE_TIMEOUT_MS + 500)
+        while (waiting.any { best < 0 || it < best }) {
+            val (i, ok) = results.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) ?: break
+            waiting -= i
+            if (!ok) continue
+            if (best < 0) deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PREFERRED_GRACE_MS)
+            if (best < 0 || i < best) best = i
+        }
+        return endpoints.getOrNull(best)
+    }
+
+    /** Sends the request, moving to another address if this one stopped working. */
+    private fun execute(method: String, vararg params: Pair<String, Any>, from: Long = 0): Response {
+        fun send(ep: Endpoint): Response = ep.http.newCall(
+            Request.Builder().url(url(ep, method, *params))
+                .apply { if (from > 0) header("Range", "bytes=$from-") }
+                .build()
+        ).execute()
+
+        val ep = current()
+        if (endpoints.size == 1) return send(ep)
+        val error = try {
+            val resp = send(ep)
+            if (resp.code !in 502..504) return resp // those come from a proxy that can't reach the server
+            resp.close()
+            IOException("HTTP ${resp.code} for $method")
+        } catch (e: IOException) {
+            e
+        }
+        val next = current(failed = ep)
+        if (next === ep) throw error
+        return send(next)
+    }
+
+    private fun url(ep: Endpoint, method: String, vararg params: Pair<String, Any>): HttpUrl =
+        ep.base.newBuilder()
             .addPathSegment("rest")
             .addPathSegment(method)
             .addQueryParameter("u", user)
@@ -116,8 +236,7 @@ class SubsonicClient(
             .build()
 
     private fun call(method: String, vararg params: Pair<String, Any>): JSONObject {
-        val req = Request.Builder().url(url(method, *params)).build()
-        http.newCall(req).execute().use { resp ->
+        execute(method, *params).use { resp ->
             // A proxy's 502 while Navidrome restarts is temporary: not a SubsonicException.
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} for $method")
             val body = resp.body?.string() ?: throw IOException("Empty response for $method")
@@ -154,6 +273,14 @@ class SubsonicClient(
             serverVersion = r.optString("serverVersion", ""),
             apiVersion = r.optString("version", ""),
         )
+    }
+
+    fun hasSong(id: String): Boolean = try {
+        call("getSong", "id" to id)
+        true
+    } catch (e: SubsonicException) {
+        if (e.code != 70) throw e
+        false
     }
 
     fun artists(): List<Artist> {
@@ -284,8 +411,7 @@ class SubsonicClient(
     }
 
     fun coverArt(id: String, size: Int): ByteArray? {
-        val req = Request.Builder().url(url("getCoverArt", "id" to id, "size" to size)).build()
-        http.newCall(req).execute().use { resp ->
+        execute("getCoverArt", "id" to id, "size" to size).use { resp ->
             if (!resp.isSuccessful) return null
             val type = resp.header("Content-Type") ?: ""
             if (!type.startsWith("image/")) return null
@@ -294,21 +420,12 @@ class SubsonicClient(
     }
 
     /** A smaller Opus copy made by Navidrome on the fly (for mobile data). Not seekable, size unknown. */
-    fun streamTranscoded(id: String, maxBitRate: Int): Response {
-        val req = Request.Builder()
-            .url(url("stream", "id" to id, "format" to "opus", "maxBitRate" to maxBitRate))
-            .build()
-        return audio(http.newCall(req).execute(), "stream $id")
-    }
+    fun streamTranscoded(id: String, maxBitRate: Int): Response =
+        audio(execute("stream", "id" to id, "format" to "opus", "maxBitRate" to maxBitRate), "stream $id")
 
     /** The original file (format=raw keeps sizes exact and seeking possible), optionally from [from] bytes. */
-    fun stream(id: String, from: Long = 0): Response {
-        val req = Request.Builder()
-            .url(url("stream", "id" to id, "format" to "raw"))
-            .apply { if (from > 0) header("Range", "bytes=$from-") }
-            .build()
-        return audio(http.newCall(req).execute(), "stream $id")
-    }
+    fun stream(id: String, from: Long = 0): Response =
+        audio(execute("stream", "id" to id, "format" to "raw", from = from), "stream $id")
 
     /** Synced lyrics as LRC when the server has them, else plain text. */
     fun lyrics(songId: String, artist: String, title: String): Lyrics {
@@ -351,6 +468,9 @@ class SubsonicClient(
         const val API_VERSION = "1.16.1"
         const val CLIENT_NAME = "PowerampNavidrome"
         private const val PAGE = 500
+        private const val PROBE_TIMEOUT_MS = 5_000L
+        private const val PREFERRED_GRACE_MS = 700L
+        private const val NO_ANSWER = "None of the server's addresses answered"
 
         fun hasScheme(url: String): Boolean =
             url.trim().let { it.startsWith("http://", true) || it.startsWith("https://", true) }
